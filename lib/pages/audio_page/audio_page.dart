@@ -78,11 +78,57 @@ class _AudioPageState extends State<AudioPage> {
             .map((w) => double.tryParse(w.getAttribute('va') ?? '0') ?? 0.0)
             .toList();
 
+        // Fix clumped timestamps (when diff < 0.1s)
+        int j = 0;
+        while (j < startTimes.length) {
+          int k = j;
+          while (k + 1 < startTimes.length &&
+              (startTimes[k + 1] - startTimes[k]) < 0.1) {
+            k++;
+          }
+          if (k > j) {
+            int numWords = k - j + 1;
+            double endBoundary;
+            if (k + 1 < startTimes.length) {
+              endBoundary = startTimes[k + 1];
+            } else {
+              if (i < params.length - 1) {
+                var nextLineWords = params[i + 1].findElements('i').toList();
+                if (nextLineWords.isNotEmpty) {
+                  endBoundary =
+                      double.tryParse(
+                        nextLineWords.first.getAttribute('va') ?? '0',
+                      ) ??
+                      (startTimes[j] + numWords * 0.5);
+                } else {
+                  endBoundary = startTimes[j] + numWords * 0.5;
+                }
+              } else {
+                endBoundary = startTimes[j] + numWords * 0.5;
+              }
+            }
+
+            double availableTime = endBoundary - startTimes[j];
+            // Max 1.0s per word to avoid super slow highlights if gap is large
+            if (availableTime > numWords * 1.0) {
+              availableTime = numWords * 1.0;
+            }
+            if (availableTime <= 0) availableTime = numWords * 0.3;
+
+            double timePerWord = availableTime / numWords;
+            for (int m = 1; m <= k - j; m++) {
+              startTimes[j + m] = startTimes[j] + m * timePerWord;
+            }
+          }
+          j = k + 1;
+        }
+
         // Calculate the duration of each word
         List<double> durations = [];
-        for (int j = 0; j < words.length; j++) {
-          if (j < words.length - 1) {
-            durations.add(startTimes[j + 1] - startTimes[j]);
+        for (int m = 0; m < words.length; m++) {
+          double diff;
+          if (m < words.length - 1) {
+            diff = startTimes[m + 1] - startTimes[m];
           } else {
             // Last word of the line
             if (i < params.length - 1) {
@@ -93,15 +139,15 @@ class _AudioPageState extends State<AudioPage> {
                       nextLineWords.first.getAttribute('va') ?? '0',
                     ) ??
                     0.0;
-                double diff = nextLineStart - startTimes[j];
-                durations.add(diff > 2.0 ? 2.0 : diff); // Max 2s limit
+                diff = nextLineStart - startTimes[m];
               } else {
-                durations.add(0.5); // Default 0.5s
+                diff = 0.5; // Default 0.5s
               }
             } else {
-              durations.add(1.0); // Last word of the song
+              diff = 1.0; // Last word of the song
             }
           }
+          durations.add(diff > 1.5 ? 1.5 : diff); // Max 1.5s limit
         }
 
         double lineStartTime = startTimes.first;
@@ -113,10 +159,10 @@ class _AudioPageState extends State<AudioPage> {
         // Format QRC: [lineStartMs,lineDurationMs]
         qrcBuffer.write('[$lineStartMs,$lineDurationMs]');
 
-        for (int j = 0; j < words.length; j++) {
-          String text = words[j].innerText;
-          int wordStartMs = (startTimes[j] * 1000).toInt();
-          int wordDurMs = (durations[j] * 1000).toInt();
+        for (int m = 0; m < words.length; m++) {
+          String text = words[m].innerText;
+          int wordStartMs = (startTimes[m] * 1000).toInt();
+          int wordDurMs = (durations[m] * 1000).toInt();
           // Text(wordStartMs,wordDurMs)
           qrcBuffer.write('$text($wordStartMs,$wordDurMs)');
         }
@@ -163,6 +209,15 @@ class _AudioPageState extends State<AudioPage> {
                         controller: _lyricController,
                         style: LyricStyles.default1.copyWith(
                           activeHighlightColor: Colors.black,
+                          textStyle: const TextStyle(
+                            fontSize: 22,
+                            color: Colors.white70,
+                          ),
+                          activeStyle: const TextStyle(
+                            fontSize: 30,
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
               ),
